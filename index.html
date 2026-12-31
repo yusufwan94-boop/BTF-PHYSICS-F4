@@ -1,5 +1,5 @@
 <!doctype html><html lang="ms"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>body{margin:0}</style>
-<title>Fizik Back to the Future by Fizik MRSM Gerik</title>
+<title>Fizik Back to the Future</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&family=Nunito:wght@500;700&display=swap">
 <style>
 /* one column: start card, question card with number grid, result and ranking */
@@ -80,6 +80,9 @@ input{border-width:2px;border-radius:14px}
 .set:nth-child(1){border-color:#e64980}.set:nth-child(2){border-color:#1c9ed8}
 .confetti{position:fixed;top:-12px;width:9px;height:14px;border-radius:3px;pointer-events:none;z-index:20;animation:fall linear forwards}
 @keyframes fall{to{transform:translateY(105vh) rotate(720deg)}}
+.modes{margin:6px 0 0;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}.modes .set:nth-child(n){border-color:var(--line)}.modes .set[aria-pressed=true]{border-color:var(--blue)}
+#mins{margin-bottom:8px}
+form>button[type=submit]{display:block;width:100%;margin-top:14px}
 </style>
 </head>
 <body>
@@ -89,7 +92,10 @@ const SETS={"23": {"name": "Set 2.3", "q": [{"q": "Antara yang berikut, yang man
 let set='23', Q=SETS[set].q, IMG=SETS[set].img;
 function use(k,ord){set=SETS[k]?k:'23';const B=SETS[set];ord=ord||[...B.q.keys()];Q=ord.map(n=>B.q[n]);IMG={};ord.forEach((n,p)=>{IMG[p+1]=B.img[n+1]})}
 function shuffle(n){const a=[...Array(n).keys()];for(let i=n-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
-const LIMIT=3600*1000, L='ABCD';
+const L='ABCD';
+const SHEET_URL=''; // Google Apps Script web app URL ending in /exec
+const MODES={casual:'☕ Casual',self:'💣 Self destruct',challenge:'🔥 Challenge me'};
+let mode='challenge';
 const app=document.getElementById('app');
 let db=null, S=null, tick=null, rows=[], unsub=null, lastId=null;
 const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
@@ -118,31 +124,51 @@ function home(){
   const name=h('input',{id:'user',maxlength:20,autocomplete:'off',placeholder:'e.g. AinaFizik',value:store.get('btf-name')||''});
   const err=h('div',{class:'bad',role:'alert'});
   const go1=h('button',{class:'main',type:'submit'});
-  const cards=Object.keys(SETS).map(k=>h('button',{class:'set',type:'button',onclick:()=>pick(k)},h('strong',{},SETS[k].name),h('span',{class:'mut'},'50 questions · 60 min'),h('div',{class:'mut'},best(k)<0?'Not played yet':'Best on this device: '+best(k)+'/50')));
+  const cards=Object.keys(SETS).map(k=>h('button',{class:'set',type:'button',onclick:()=>pick(k)},h('strong',{},SETS[k].name),h('span',{class:'mut'},'50 questions'),h('div',{class:'mut'},best(k)<0?'Not played yet':'Best on this device: '+best(k)+'/50')));
   function pick(k){use(k);cards.forEach((c,n)=>c.setAttribute('aria-pressed',String(Object.keys(SETS)[n]===set)));go1.textContent='Start '+SETS[set].name}
   pick(set);
-  const form=h('form',{class:'card'},h('label',{for:'user'},'Username (shown on the ranking)'),name,err,go1);
+  let chosen=store.get('btf-mode')||'challenge', preset=60;
+  const mins=h('input',{id:'mins',type:'number',min:1,max:180,step:1,inputmode:'numeric',value:store.get('btf-mins')||45});
+  const selfBox=h('div',{},h('label',{for:'mins'},'Minutes before it self-destructs (1 to 180)'),mins);
+  const presetBtns=[30,60].map(m=>h('button',{type:'button',onclick:()=>{preset=m;paintMode()}},m===60?'1 hour':'30 minutes'));
+  const chBox=h('div',{class:'row'},...presetBtns);
+  const hint={casual:'No timer. Take as long as you like.',self:'You set the countdown.',challenge:'Pick a preset countdown.'};
+  const modeHint=h('p',{class:'mut'});
+  const modeBtns=Object.keys(MODES).map(k=>h('button',{type:'button',class:'set',onclick:()=>{chosen=k;paintMode()}},MODES[k]));
+  function paintMode(){
+    if(!MODES[chosen])chosen='challenge';
+    modeBtns.forEach((b,n)=>b.setAttribute('aria-pressed',String(Object.keys(MODES)[n]===chosen)));
+    presetBtns.forEach((b,n)=>{b.className=[30,60][n]===preset?'main':'';b.setAttribute('aria-pressed',String([30,60][n]===preset))});
+    selfBox.hidden=chosen!=='self';chBox.hidden=chosen!=='challenge';modeHint.textContent=hint[chosen];
+  }
+  paintMode();
+  const form=h('form',{class:'card'},h('label',{for:'user'},'Username (shown on the ranking)'),name,h('div',{},'Play style'),h('div',{class:'sets modes'},...modeBtns),modeHint,selfBox,chBox,err,go1);
+  form.noValidate=true;
   form.onsubmit=e=>{e.preventDefault();const n=name.value.trim().replace(/\s+/g,' ');if(n.length<2){err.textContent='Enter at least 2 characters.';name.focus();return}
     if(store.get('btf-run')&&go1.dataset.sure!==set){go1.dataset.sure=set;err.textContent='Starting will discard the unfinished quiz. Press Start again to confirm.';return}
-    store.set('btf-name',n);const ord=shuffle(Q.length);use(set,ord);S={name:n,set,ord,end:Date.now()+LIMIT,ans:Array(Q.length).fill(null),flag:[],i:0};save();play()};
+    const m=Number(mins.value);
+    if(chosen==='self'&&!(Number.isInteger(m)&&m>=1&&m<=180)){err.textContent='Enter whole minutes from 1 to 180.';mins.focus();return}
+    const limit=chosen==='casual'?0:(chosen==='self'?m:preset)*60, now=Date.now();
+    store.set('btf-mode',chosen);if(chosen==='self')store.set('btf-mins',m);
+    store.set('btf-name',n);const ord=shuffle(Q.length);use(set,ord);S={name:n,set,ord,mode:chosen,limit,start:now,end:limit?now+limit*1000:0,ans:Array(Q.length).fill(null),flag:[],i:0};save();play()};
   const cv=h('canvas',{'aria-hidden':'true'});
   show(h('div',{class:'hero'},cv,h('div',{},h('p',{},'Physics Form 4'),h('h1',{},'Back to the Future 🚀'),h('p',{},'Tap the water to make ripples. Then pick a set.'))),
-    saved&&h('div',{class:'card'},h('h2',{},'Unfinished quiz: '+saved.name),h('button',{class:'main',onclick:()=>{S=saved;use(S.set,S.ord);play()}},'Resume')),
+    saved&&h('div',{class:'card'},h('h2',{},'Unfinished quiz: '+saved.name),h('button',{class:'main',onclick:()=>{S=saved;if(!S.mode){S.mode='challenge';S.limit=3600;S.start=S.end-3600000}use(S.set,S.ord);play()}},'Resume')),
     h('div',{class:'sets',role:'group','aria-label':'Question set'},...cards),
-    form,h('p',{class:'mut'},'Questions are shuffled every attempt. 1 mark each. The timer keeps running if you close the page. Equal scores are ranked by the faster time.'),
+    form,h('p',{class:'mut'},'Questions are shuffled every attempt. 1 mark each. A countdown keeps running if you close the page. Equal scores are ranked by the faster time.'),
     h('div',{class:'row'},h('button',{onclick:()=>ranking()},'View ranking')));
   pond(cv);
 }
 function save(){store.set('btf-run',S)}
 function play(){
   clearInterval(tick);
-  if(Date.now()>=S.end)return finish();
+  if(S.end&&Date.now()>=S.end)return finish();
   draw();
-  tick=setInterval(()=>{const left=Math.max(0,Math.ceil((S.end-Date.now())/1000));const c=document.getElementById('clock');if(c){c.textContent=fmt(left);c.classList.toggle('low',left<=300)}if(!left)finish()},250);
+  if(S.end)tick=setInterval(()=>{const left=Math.max(0,Math.ceil((S.end-Date.now())/1000));const c=document.getElementById('clock');if(c){c.textContent=fmt(left);c.classList.toggle('low',left<=Math.min(300,S.limit/5))}if(!left)finish()},250);
 }
 function go(i){S.i=i;save();draw();window.scrollTo(0,0)}
 function draw(asking){
-  const i=S.i,q=Q[i],left=Math.max(0,Math.ceil((S.end-Date.now())/1000));
+  const i=S.i,q=Q[i],left=S.end?Math.max(0,Math.ceil((S.end-Date.now())/1000)):null;
   const done=S.ans.filter(a=>a!=null).length;
   const opts=h('div',{class:'opts'},...q.o.map((t,k)=>h('button',{class:'opt','aria-pressed':String(S.ans[i]===k),onclick:()=>{S.ans[i]=k;save();draw()}},h('b',{},L[k]),h('span',{},t))));
   const flagged=S.flag.includes(i);
@@ -156,7 +182,7 @@ function draw(asking){
   slide.onchange=()=>go(slide.value-1);
   const next=[...Q.keys()].map(n=>(i+1+n)%50).find(n=>S.ans[n]==null||S.flag.includes(n));
   app.replaceChildren(
-    h('div',{class:'top'},h('div',{class:'head'},h('div',{},h('b',{},S.name),h('div',{class:'mut'},SETS[set].name)),h('div',{class:'clock'+(left<=300?' low':''),id:'clock',role:'timer'},fmt(left))),
+    h('div',{class:'top'},h('div',{class:'head'},h('div',{},h('b',{},S.name),h('div',{class:'mut'},SETS[set].name)),left===null?h('div',{class:'clock'},'☕ No timer'):h('div',{class:'clock'+(left<=Math.min(300,S.limit/5)?' low':''),id:'clock',role:'timer'},fmt(left))),
       h('div',{class:'line'},segs,knob,slide),label),
     h('div',{class:'card'},h('h2',{},'Soalan '+(i+1)),h('p',{class:'q'},q.q),IMG[i+1]&&h('figure',{},h('img',{src:IMG[i+1],alt:'Rajah bagi soalan '+(i+1)})),opts,
       h('div',{class:'row'},h('button',{disabled:i===0&&'',onclick:()=>go(i-1)},'Previous'),
@@ -171,12 +197,15 @@ function finish(){
   if(!S)return;clearInterval(tick);
   const run=S;S=null;use(run.set,run.ord);store.del('btf-run');
   const score=run.ans.filter((a,i)=>correct(i,a)).length;
-  const secs=Math.min(3600,Math.max(0,Math.round((Date.now()-(run.end-LIMIT))/1000)));
+  let secs=Math.max(0,Math.round((Date.now()-(run.start||run.end-3600000))/1000));
+  const limit=run.end?run.limit||3600:0;if(limit)secs=Math.min(limit,secs);
+  mode=run.mode||'challenge';
   lastId='r'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-  const entry={id:lastId,name:run.name,score,secs,set,at:Date.now()};
+  const entry={id:lastId,name:run.name,score,secs,set,mode,limit,at:Date.now()};
   store.set('btf-scores',[...(store.get('btf-scores')||[]),entry]);
   push(entry);
-  ranking({run,score,secs});
+  if(SHEET_URL)fetch(SHEET_URL,{method:'POST',mode:'no-cors',keepalive:true,body:JSON.stringify(entry)}).catch(()=>{});
+  ranking({run,score,secs,out:limit>0&&secs>=limit});
   party();
 }
 function party(){
@@ -187,13 +216,13 @@ const status={shared:false};
 async function push(e){
   await ready;
   if(!db)return;
-  try{await db.collection('scores').doc(e.id).set({name:e.name,score:e.score,secs:e.secs,set:e.set,at:e.at})}
+  try{await db.collection('scores').doc(e.id).set({name:e.name,score:e.score,secs:e.secs,set:e.set,mode:e.mode,limit:e.limit,at:e.at})}
   catch(x){status.failed=true;paint()}
 }
-function clean(id,d){const score=Number(d&&d.score),secs=Number(d&&d.secs);if(!d||typeof d.name!=='string'||!(score>=0&&score<=50)||!(secs>=0))return null;return{id,name:d.name.slice(0,20),score,secs,set:SETS[d.set]?String(d.set):'23'}}
+function clean(id,d){const score=Number(d&&d.score),secs=Number(d&&d.secs);if(!d||typeof d.name!=='string'||!(score>=0&&score<=50)||!(secs>=0))return null;return{id,name:d.name.slice(0,20),score,secs,set:SETS[d.set]?String(d.set):'23',mode:MODES[d.mode]?String(d.mode):'challenge'}}
 function board(){
   const all=new Map();
-  for(const e of [...rows,...(store.get('btf-scores')||[])]){const c=clean(e.id,e);if(c&&c.set===set)all.set(c.id,c)}
+  for(const e of [...rows,...(store.get('btf-scores')||[])]){const c=clean(e.id,e);if(c&&c.set===set&&c.mode===mode)all.set(c.id,c)}
   const best=new Map();
   for(const e of [...all.values()].sort((a,b)=>b.score-a.score||a.secs-b.secs)){const k=e.name.toLowerCase();if(!best.has(k))best.set(k,e)}
   return[...best.values()];
@@ -207,8 +236,8 @@ function paint(){
 }
 function ranking(res){
   const parts=[];
-  if(res){parts.push(h('div',{class:'card'},h('div',{class:'mut'},(res.secs>=3600?'Time is up, ':res.score>=40?'🏆 Superstar, ':res.score>=25?'🎉 Great work, ':'💪 Keep going, ')+res.run.name),h('div',{class:'num'},res.score+'/50'),h('div',{},res.score*2+'% in '+fmt(res.secs))))}
-  parts.push(h('div',{class:'card'},h('h2',{},'Ranking: '+SETS[set].name),res?null:h('div',{class:'row'},...Object.keys(SETS).map(k=>h('button',{class:k===set?'main':'',onclick:()=>{use(k);ranking()}},SETS[k].name))),h('div',{id:'board'})));
+  if(res){parts.push(h('div',{class:'card'},h('div',{class:'mut'},(res.out?(mode==='self'?'💥 Boom! Time is up, ':'Time is up, '):res.score>=40?'🏆 Superstar, ':res.score>=25?'🎉 Great work, ':'💪 Keep going, ')+res.run.name),h('div',{class:'num'},res.score+'/50'),h('div',{},res.score*2+'% in '+fmt(res.secs))))}
+  parts.push(h('div',{class:'card'},h('h2',{},'Ranking: '+SETS[set].name),res?null:h('div',{class:'row'},...Object.keys(SETS).map(k=>h('button',{class:k===set?'main':'',onclick:()=>{use(k);ranking()}},SETS[k].name))),res?h('p',{class:'mut'},MODES[mode]):h('div',{class:'row'},...Object.keys(MODES).map(k=>h('button',{class:k===mode?'main':'',onclick:()=>{mode=k;ranking()}},MODES[k]))),h('div',{id:'board'})));
   if(res){parts.push(h('div',{class:'card'},h('h2',{},'Review your answers'),...Q.map((q,i)=>{const a=res.run.ans[i],ok=correct(i,a);
     return h('details',{},h('summary',{},h('span',{class:ok?'ok':'bad'},ok?'✓ ':'✗ '),'Soalan '+(i+1)),h('p',{class:'q'},q.q),IMG[i+1]&&h('figure',{},h('img',{src:IMG[i+1],alt:'Rajah',loading:'lazy'})),
       h('p',{},'Your answer: '+(a==null?'none':L[a]+'. '+q.o[a])),h('p',{class:'ok'},'Correct: '+[...q.a].map(c=>c+'. '+q.o[L.indexOf(c)]).join('  or  ')),q.n&&h('p',{class:'mut'},q.n))})))}
